@@ -1,0 +1,13 @@
+# Namespace template for different environments
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${ENVIRONMENT}
+  labels:
+    name: ${ENVIRONMENT}
+    environment: ${ENVIRONMENT}
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    description: "Namespace for ${ENVIRONMENT} environment"
+    argocd.argoproj.io/sync-options: "CreateNamespace=true"

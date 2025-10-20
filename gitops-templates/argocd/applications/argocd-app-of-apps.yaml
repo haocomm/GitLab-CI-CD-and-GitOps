@@ -1,0 +1,46 @@
+# ArgoCD App of Apps Pattern
+# This application manages all other ArgoCD applications
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gitlab-cicd-gitops-app-of-apps
+  namespace: argocd
+  labels:
+    app: gitlab-cicd-gitops-app
+    app.kubernetes.io/name: gitlab-cicd-gitops-app-of-apps
+    app.kubernetes.io/component: argocd-application
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    description: "App of Apps for managing all GitLab CI/CD GitOps applications"
+spec:
+  project: default
+  source:
+    repoURL: https://gitlab.com/your-org/gitops-repo.git
+    targetRevision: main
+    path: argocd/applications
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+    - CreateNamespace=true
+    - PrunePropagationPolicy=foreground
+    - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+  - group: argoproj.io
+    kind: Application
+    jsonPointers:
+    - /spec/syncPolicy/automated
+  revisionHistoryLimit: 3

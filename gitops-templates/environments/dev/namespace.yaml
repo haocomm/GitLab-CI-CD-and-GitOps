@@ -1,0 +1,13 @@
+# Development Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dev
+  labels:
+    name: dev
+    environment: dev
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    description: "Development environment namespace"
+    argocd.argoproj.io/sync-options: "CreateNamespace=true"

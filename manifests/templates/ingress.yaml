@@ -1,0 +1,41 @@
+# Ingress template for external access
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gitlab-cicd-gitops-app
+  namespace: ${ENVIRONMENT}
+  labels:
+    app: gitlab-cicd-gitops-app
+    environment: ${ENVIRONMENT}
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/component: ingress
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    description: "Ingress for Node.js application in ${ENVIRONMENT}"
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "*"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - ${INGRESS_HOST}
+    secretName: gitlab-cicd-gitops-app-tls
+  rules:
+  - host: ${INGRESS_HOST}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: gitlab-cicd-gitops-app
+            port:
+              number: 80

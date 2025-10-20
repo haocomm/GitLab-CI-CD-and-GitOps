@@ -1,0 +1,101 @@
+# Environment-specific values template
+# This file defines environment-specific variables for the Kubernetes manifests
+
+# Common values for all environments
+common:
+  appName: gitlab-cicd-gitops-app
+  imageRegistry: registry.gitlab.com
+  imageName: gitlab-cicd-gitops-app
+  imageTag: latest
+  appVersion: "1.0.0"
+  logLevel: info
+  debugMode: false
+  rateLimitMax: 100
+
+# Environment-specific values
+environments:
+  dev:
+    replicas: 1
+    minReplicas: 1
+    maxReplicas: 3
+    debugMode: true
+    logLevel: debug
+    rateLimitMax: 1000
+    ingressHost: dev.gitlab-cicd-gitops-app.local
+    resources:
+      requests:
+        memory: "64Mi"
+        cpu: "50m"
+      limits:
+        memory: "256Mi"
+        cpu: "200m"
+
+  staging:
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 5
+    debugMode: false
+    logLevel: info
+    rateLimitMax: 500
+    ingressHost: staging.gitlab-cicd-gitops-app.local
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "100m"
+      limits:
+        memory: "512Mi"
+        cpu: "500m"
+
+  prod:
+    replicas: 3
+    minReplicas: 3
+    maxReplicas: 10
+    debugMode: false
+    logLevel: warn
+    rateLimitMax: 100
+    ingressHost: gitlab-cicd-gitops-app.local
+    resources:
+      requests:
+        memory: "256Mi"
+        cpu: "200m"
+      limits:
+        memory: "1Gi"
+        cpu: "1000m"
+
+# Security configurations
+security:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  dropCapabilities:
+    - ALL
+
+# Health check configurations
+healthChecks:
+  livenessProbe:
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  startupProbe:
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Autoscaling configurations
+autoscaling:
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+  scaleUpStabilizationWindow: 60
+  scaleDownStabilizationWindow: 300
+  scaleUpPercent: 100
+  scaleDownPercent: 10

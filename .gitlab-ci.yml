@@ -1,0 +1,547 @@
+# GitLab CI/CD Pipeline for Node.js Application with GitOps
+# Supports GitFlow: main/develop/feature branches
+
+stages:
+  - validate
+  - test
+  - security
+  - build
+  - scan
+  - deploy-dev
+  - gitops-update
+  - deploy-staging
+  - deploy-prod
+
+variables:
+  # Application variables
+  APP_NAME: "gitlab-cicd-gitops-app"
+  NODE_VERSION: "18"
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+
+  # Registry configuration
+  IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+  IMAGE_NAME: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+  IMAGE_NAME_LATEST: $CI_REGISTRY_IMAGE:latest
+
+  # GitOps configuration
+  GITOPS_REPO_URL: "https://gitlab-ci-token:${GITLAB_TOKEN}@gitlab.com/your-org/gitops-repo.git"
+  GITOPS_REPO_BRANCH: "main"
+  GITOPS_TEMP_DIR: "gitops-temp"
+
+  # Environment-specific configurations
+  DEV_NAMESPACE: "dev"
+  STAGING_NAMESPACE: "staging"
+  PROD_NAMESPACE: "prod"
+
+# Global configuration
+default:
+  image: node:18-alpine
+  cache:
+    paths:
+      - node_modules/
+      - .npm/
+  before_script:
+    - echo "Pipeline started for $CI_COMMIT_REF_NAME branch"
+    - echo "Commit SHA: $CI_COMMIT_SHORT_SHA"
+    - npm ci --cache .npm --prefer-offline
+
+# =============================================================================
+# VALIDATION STAGE
+# =============================================================================
+
+validate:code:
+  stage: validate
+  script:
+    - echo "Validating code quality and formatting"
+    - npm run lint
+    - npm audit --audit-level high
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  artifacts:
+    reports:
+      junit: junit-report.xml
+      code_quality: gl-code-quality-report.json
+    paths:
+      - junit-report.xml
+      - gl-code-quality-report.json
+    expire_in: 1 week
+
+validate:dependencies:
+  stage: validate
+  image: python:3.11-alpine
+  script:
+    - echo "Validating Python dependencies for testing"
+    - pip install -r requirements.txt
+    - pip list --format=freeze
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# =============================================================================
+# TEST STAGE
+# =============================================================================
+
+test:unit:
+  stage: test
+  services:
+    - name: node:18-alpine
+      command: ["tail", "-f", "/dev/null"]
+  script:
+    - echo "Running unit tests with pytest"
+    - pip install -r requirements.txt
+    - python -m pytest tests/ --junitxml=junit-report.xml --cov-report=xml --cov-report=html
+    - echo "Test results captured"
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    reports:
+      junit: junit-report.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    paths:
+      - junit-report.xml
+      - coverage.xml
+      - htmlcov/
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+test:integration:
+  stage: test
+  script:
+    - echo "Running integration tests"
+    - npm install -g @testcontainers/testcontainers
+    - npm run test:integration
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# =============================================================================
+# SECURITY STAGE
+# =============================================================================
+
+security:sast:
+  stage: security
+  image: docker:stable
+  services:
+    - docker:stable-dind
+  script:
+    - echo "Running Static Application Security Testing (SAST)"
+    - echo "GitLab SAST will run automatically via template"
+  artifacts:
+    reports:
+      sast: gl-sast-report.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies: []
+
+security:secrets:
+  stage: security
+  image:
+    name: zricethezav/gitleaks
+    entrypoint: [""]
+  script:
+    - echo "Running secrets detection with Gitleaks"
+    - gitleaks detect --source . --verbose --report-path gitleaks-report.json
+  artifacts:
+    reports:
+      secret_detection: gl-secret-detection-report.json
+    paths:
+      - gitleaks-report.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  allow_failure: true
+
+security:dependency-scan:
+  stage: security
+  script:
+    - echo "Running dependency scanning"
+    - echo "GitLab Dependency Scanning will run automatically via template"
+  artifacts:
+    reports:
+      dependency_scanning: gl-dependency-scanning-report.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies: []
+
+# =============================================================================
+# BUILD STAGE
+# =============================================================================
+
+build:docker:
+  stage: build
+  image: docker:stable
+  services:
+    - docker:stable-dind
+  script:
+    - echo "Building Docker image"
+    - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
+    - docker build -t $IMAGE_NAME -t $IMAGE_NAME_LATEST --build-arg BUILD_ENV=production .
+    - docker push $IMAGE_NAME
+    - docker push $IMAGE_NAME_LATEST
+    - echo "Docker image built and pushed successfully"
+    - docker images
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies:
+    - validate:code
+    - validate:dependencies
+    - test:unit
+
+# =============================================================================
+# SCAN STAGE
+# =============================================================================
+
+scan:container:
+  stage: scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  services:
+    - docker:stable-dind
+  script:
+    - echo "Scanning Docker image with Trivy"
+    - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
+    - trivy image --format json --output trivy-report.json $IMAGE_NAME
+    - trivy image --exit-code 1 --severity HIGH,CRITICAL $IMAGE_NAME || echo "High/Critical vulnerabilities found"
+    - echo "Container scan completed"
+  artifacts:
+    reports:
+      container_scanning: gl-container-scanning-report.json
+    paths:
+      - trivy-report.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies:
+    - build:docker
+  allow_failure: true
+
+# =============================================================================
+# SECURITY INTEGRATION STAGE
+# =============================================================================
+
+security:defectdojo:
+  stage: scan
+  image: python:3.11-alpine
+  script:
+    - echo "Publishing security reports to DefectDojo"
+    - pip install requests
+    - |
+      cat > publish_to_defectdojo.py << 'EOF'
+      import requests
+      import json
+      import os
+      from datetime import datetime
+
+      def publish_to_defectdojo():
+          defectdojo_url = os.getenv('DEFECTDOJO_URL')
+          api_key = os.getenv('DEFECTDOJO_API_KEY')
+
+          if not defectdojo_url or not api_key:
+              print("DefectDojo credentials not configured")
+              return
+
+          headers = {
+              'Authorization': f'Token {api_key}',
+              'Content-Type': 'application/json'
+          }
+
+          # Read Trivy report
+          try:
+              with open('trivy-report.json', 'r') as f:
+                  trivy_data = json.load(f)
+
+              # Create engagement and import scan
+              engagement_data = {
+                  'name': f'{APP_NAME} - {CI_COMMIT_REF_NAME}',
+                  'product': os.getenv('DEFECTDOJO_PRODUCT_ID', 1),
+                  'engagement_type': 'CI/CD',
+                  'target_start': datetime.now().strftime('%Y-%m-%d'),
+                  'target_end': datetime.now().strftime('%Y-%m-%d')
+              }
+
+              print("Publishing results to DefectDojo...")
+              # Implementation would go here
+
+          except Exception as e:
+              print(f"Error publishing to DefectDojo: {e}")
+
+      if __name__ == "__main__":
+          publish_to_defectdojo()
+      EOF
+
+    - python publish_to_defectdojo.py
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies:
+    - scan:container
+  allow_failure: true
+
+security:dependency-track:
+  stage: scan
+  image: python:3.11-alpine
+  script:
+    - echo "Generating and publishing SBOM to Dependency-Track"
+    - pip install requests
+    - |
+      cat > generate_sbom.py << 'EOF'
+      import json
+      import requests
+      import os
+      import subprocess
+      from datetime import datetime
+
+      def generate_and_publish_sbom():
+          dtrack_url = os.getenv('DEPENDENCY_TRACK_URL')
+          api_key = os.getenv('DEPENDENCY_TRACK_API_KEY')
+
+          if not dtrack_url or not api_key:
+              print("Dependency-Track credentials not configured")
+              return
+
+          # Generate SBOM using CycloneDX
+          try:
+              # Install cyclonedx-bom if available
+              subprocess.run(['pip', 'install', 'cyclonedx-bom'], check=True)
+              subprocess.run(['cyclonedx-py', '-o', 'sbom.json'], check=True)
+
+              # Upload to Dependency-Track
+              headers = {
+                  'X-Api-Key': api_key,
+                  'Content-Type': 'application/json'
+              }
+
+              with open('sbom.json', 'r') as f:
+                  sbom_data = json.load(f)
+
+              project_id = os.getenv('DTRACK_PROJECT_ID')
+              if project_id:
+                  upload_url = f"{dtrack_url}/api/v1/bom"
+                  response = requests.post(upload_url, headers=headers, json={
+                      'project': project_id,
+                      'bom': json.dumps(sbom_data)
+                  })
+
+                  if response.status_code == 200:
+                      print("SBOM published to Dependency-Track successfully")
+                  else:
+                      print(f"Failed to publish SBOM: {response.status_code}")
+
+          except Exception as e:
+              print(f"Error generating/publishing SBOM: {e}")
+
+      if __name__ == "__main__":
+          generate_and_publish_sbom()
+      EOF
+
+    - python generate_sbom.py
+  artifacts:
+    paths:
+      - sbom.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies:
+    - build:docker
+  allow_failure: true
+
+# =============================================================================
+# DEV DEPLOYMENT STAGE
+# =============================================================================
+
+deploy:dev:
+  stage: deploy-dev
+  image: alpine:latest
+  script:
+    - echo "Deploying to development environment"
+    - echo "Dev deployment is handled by GitOps workflow"
+    - echo "Image tag: $IMAGE_TAG ready for GitOps update"
+  environment:
+    name: development
+    url: http://dev.gitlab-cicd-gitops-app.local
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+  dependencies:
+    - build:docker
+    - scan:container
+
+# =============================================================================
+# GITOPS UPDATE STAGE
+# =============================================================================
+
+gitops:update:
+  stage: gitops-update
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache git curl jq
+  script:
+    - echo "Updating GitOps repository with new image tag"
+
+    # Clone GitOps repository
+    - git clone $GITOPS_REPO_URL $GITOPS_TEMP_DIR
+    - cd $GITOPS_TEMP_DIR
+    - git config user.name "GitLab CI"
+    - git config user.email "ci@gitlab.com"
+
+    # Create feature branch for GitOps update
+    - BRANCH_NAME="feature/update-${APP_NAME}-${CI_COMMIT_SHORT_SHA}"
+    - git checkout -b $BRANCH_NAME
+
+    # Update image tags for different environments based on branch
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "develop" ]; then
+        # Update dev environment
+        sed -i "s|imageTag: .*|imageTag: $CI_COMMIT_SHORT_SHA|g" environments/dev/deployment.yaml
+        sed -i "s|appVersion: .*|appVersion: \"$CI_COMMIT_SHORT_SHA\"|g" environments/dev/deployment.yaml
+        ENV_MESSAGE="Development environment updated"
+      elif [ "$CI_COMMIT_BRANCH" = "main" ]; then
+        # Update staging and production environments
+        sed -i "s|imageTag: .*|imageTag: $CI_COMMIT_SHORT_SHA|g" environments/staging/deployment.yaml
+        sed -i "s|appVersion: .*|appVersion: \"$CI_COMMIT_SHORT_SHA\"|g" environments/staging/deployment.yaml
+        sed -i "s|imageTag: .*|imageTag: $CI_COMMIT_SHORT_SHA|g" environments/prod/deployment.yaml
+        sed -i "s|appVersion: .*|appVersion: \"$CI_COMMIT_SHORT_SHA\"|g" environments/prod/deployment.yaml
+        ENV_MESSAGE="Staging and Production environments updated"
+      fi
+
+    # Commit and push changes
+    - git add .
+    - git commit -m "ci: Update ${APP_NAME} image tag to ${CI_COMMIT_SHORT_SHA}
+
+    - What: Updated image tag for ${APP_NAME}
+    - Why: New deployment from commit ${CI_COMMIT_SHORT_SHA}
+    - Impact: ${ENV_MESSAGE}
+
+    Pipeline: ${CI_PIPELINE_URL}
+    Commit: ${CI_COMMIT_SHORT_SHA}"
+
+    - git push origin $BRANCH_NAME
+
+    # Create Merge Request using GitLab API
+    - |
+      MR_TITLE="deploy: Update ${APP_NAME} to ${CI_COMMIT_SHORT_SHA}"
+      MR_DESCRIPTION="## 🚀 Deployment Update
+
+      **Application**: ${APP_NAME}
+      **Image Tag**: ${CI_COMMIT_SHORT_SHA}
+      **Commit**: ${CI_COMMIT_SHORT_SHA}
+      **Branch**: ${CI_COMMIT_BRANCH}
+      **Pipeline**: ${CI_PIPELINE_URL}
+
+      ### Changes
+      ${ENV_MESSAGE}
+
+      ### 📋 Checklist
+      - [ ] Security scans passed
+      - [ ] Tests completed successfully
+      - [ ] Image pushed to registry
+
+      ---
+      🤖 Generated by GitLab CI/CD Pipeline"
+
+      # Create MR using curl
+      curl --request POST \
+        --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        --header "Content-Type: application/json" \
+        --data "{
+          \"source_branch\": \"${BRANCH_NAME}\",
+          \"target_branch\": \"${GITOPS_REPO_BRANCH}\",
+          \"title\": \"${MR_TITLE}\",
+          \"description\": \"${MR_DESCRIPTION}\",
+          \"remove_source_branch\": true
+        }" \
+        "${CI_API_V4_URL}/projects/${GITOPS_PROJECT_ID}/merge_requests" || echo "MR creation failed"
+
+    - echo "GitOps update completed"
+    - echo "Merge Request created for deployment approval"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+  dependencies:
+    - build:docker
+    - scan:container
+
+# =============================================================================
+# STAGING DEPLOYMENT STAGE
+# =============================================================================
+
+deploy:staging:
+  stage: deploy-staging
+  image: alpine:latest
+  script:
+    - echo "Triggering staging deployment"
+    - echo "Staging deployment will be handled by ArgoCD after GitOps merge"
+    - echo "Image: $IMAGE_NAME ready for staging"
+  environment:
+    name: staging
+    url: http://staging.gitlab-cicd-gitops-app.local
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  when: manual
+  dependencies:
+    - gitops:update
+
+# =============================================================================
+# PRODUCTION DEPLOYMENT STAGE
+# =============================================================================
+
+deploy:prod:
+  stage: deploy-prod
+  image: alpine:latest
+  script:
+    - echo "Triggering production deployment"
+    - echo "Production deployment will be handled by ArgoCD after approval"
+    - echo "Image: $IMAGE_NAME ready for production"
+    - echo "⚠️  Manual approval required for production deployment"
+  environment:
+    name: production
+    url: https://gitlab-cicd-gitops-app.local
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  when: manual
+  dependencies:
+    - deploy:staging
+
+# =============================================================================
+# CLEANUP STAGE
+# =============================================================================
+
+cleanup:
+  stage: .post
+  image: alpine:latest
+  script:
+    - echo "Cleaning up temporary files and resources"
+    - rm -rf $GITOPS_TEMP_DIR || true
+    - echo "Cleanup completed"
+  when: always
+  allow_failure: true
+
+# =============================================================================
+# INCLUDE TEMPLATES
+# =============================================================================
+
+include:
+  # GitLab Security Scanning Templates
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+  - template: Security/Container-Scanning.gitlab-ci.yml

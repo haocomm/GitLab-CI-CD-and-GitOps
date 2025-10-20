@@ -1,0 +1,48 @@
+# Horizontal Pod Autoscaler template
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gitlab-cicd-gitops-app
+  namespace: ${ENVIRONMENT}
+  labels:
+    app: gitlab-cicd-gitops-app
+    environment: ${ENVIRONMENT}
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/component: hpa
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    description: "HPA for Node.js application in ${ENVIRONMENT}"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gitlab-cicd-gitops-app
+  minReplicas: ${MIN_REPLICAS}
+  maxReplicas: ${MAX_REPLICAS}
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 100
+        periodSeconds: 15
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 10
+        periodSeconds: 60

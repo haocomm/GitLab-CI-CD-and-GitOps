@@ -1,0 +1,44 @@
+# ArgoCD Application for Production Environment
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gitlab-cicd-gitops-app-prod
+  namespace: argocd
+  labels:
+    app: gitlab-cicd-gitops-app
+    environment: prod
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/component: argocd-application
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    description: "ArgoCD application for production environment"
+spec:
+  project: default
+  source:
+    repoURL: https://gitlab.com/your-org/gitops-repo.git
+    targetRevision: main
+    path: environments/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: prod
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+      allowEmpty: false
+    syncOptions:
+    - CreateNamespace=true
+    - PrunePropagationPolicy=foreground
+    - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+  - group: apps
+    kind: Deployment
+    jsonPointers:
+    - /spec/replicas
+  revisionHistoryLimit: 5

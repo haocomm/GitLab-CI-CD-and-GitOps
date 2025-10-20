@@ -1,0 +1,26 @@
+# Service template for the Node.js application
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitlab-cicd-gitops-app
+  namespace: ${ENVIRONMENT}
+  labels:
+    app: gitlab-cicd-gitops-app
+    environment: ${ENVIRONMENT}
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/component: service
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    description: "Service for Node.js application in ${ENVIRONMENT}"
+spec:
+  type: ClusterIP
+  sessionAffinity: None
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+  selector:
+    app: gitlab-cicd-gitops-app
+    environment: ${ENVIRONMENT}

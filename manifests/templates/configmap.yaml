@@ -1,0 +1,55 @@
+# ConfigMap template for application configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitlab-cicd-gitops-app-config
+  namespace: ${ENVIRONMENT}
+  labels:
+    app: gitlab-cicd-gitops-app
+    environment: ${ENVIRONMENT}
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/component: configmap
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    description: "Configuration for Node.js application in ${ENVIRONMENT}"
+data:
+  app.json: |
+    {
+      "name": "GitLab CI/CD GitOps Application",
+      "version": "${APP_VERSION}",
+      "environment": "${ENVIRONMENT}",
+      "debug": ${DEBUG_MODE},
+      "logging": {
+        "level": "${LOG_LEVEL}",
+        "format": "json"
+      },
+      "features": {
+        "metrics": true,
+        "healthChecks": true,
+        "cors": true,
+        "rateLimiting": true
+      },
+      "rateLimiting": {
+        "windowMs": 900000,
+        "max": ${RATE_LIMIT_MAX}
+      }
+    }
+  nginx.conf: |
+    server {
+        listen 80;
+        server_name _;
+
+        location / {
+            proxy_pass http://localhost:3000;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        location /health {
+            access_log off;
+            proxy_pass http://localhost:3000/health;
+        }
+    }

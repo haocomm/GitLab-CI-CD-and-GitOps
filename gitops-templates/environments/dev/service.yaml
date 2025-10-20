@@ -1,0 +1,26 @@
+# Development Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitlab-cicd-gitops-app
+  namespace: dev
+  labels:
+    app: gitlab-cicd-gitops-app
+    environment: dev
+    app.kubernetes.io/name: gitlab-cicd-gitops-app
+    app.kubernetes.io/component: service
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    description: "Development service for Node.js application"
+spec:
+  type: ClusterIP
+  sessionAffinity: None
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+  selector:
+    app: gitlab-cicd-gitops-app
+    environment: dev
